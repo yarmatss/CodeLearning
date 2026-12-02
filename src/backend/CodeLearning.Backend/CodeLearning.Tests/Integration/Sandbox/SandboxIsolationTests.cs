@@ -245,6 +245,27 @@ public class SandboxIsolationTests
         result.TestResults.Select(t => t.ActualOutput?.Trim()).Should().Equal("started", "dead");
     }
 
+    // With CL_SANDBOX_RUNTIME=runsc the submission must run on gVisor's kernel, not the host's: on the default
+    // runtime /proc/version in the container is the host's own, under gVisor it is the Sentry's
+    [SandboxFact(PythonImage)]
+    public async Task Runtime_ShouldBeTheConfiguredOne()
+    {
+        var result = await RunAsync(Python(), "import sys\nsys.stdin.read()\nprint(open('/proc/version').read().strip())", "");
+
+        result.Status.Should().Be(SubmissionStatus.Completed, result.RuntimeError);
+        var containerKernel = result.TestResults.Single().ActualOutput!.Trim();
+        if (SandboxDocker.Runtime == "runsc")
+        {
+            containerKernel.Should().NotContain(Docker("info", "--format", "{{.KernelVersion}}"),
+                "under gVisor the submission must not see the host kernel");
+        }
+        else
+        {
+            containerKernel.Should().Contain(Docker("info", "--format", "{{.KernelVersion}}"),
+                "on the default runtime the container shares the host kernel");
+        }
+    }
+
     // Through DockerGuard the listing is forced to the sandbox label, so unrelated containers are never seen
     [SandboxFact(PythonImage)]
     public async Task Cleanup_ShouldRemoveOnlyStaleSandboxContainers()
@@ -345,6 +366,7 @@ public class SandboxIsolationTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ExecutionSettings:DockerHost"] = SandboxDocker.Host,
+                ["ExecutionSettings:ContainerRuntime"] = SandboxDocker.Runtime,
                 ["ExecutionSettings:MaxContainerRuntimeSeconds"] = maxRuntimeSeconds.ToString()
             })
             .Build();
@@ -393,6 +415,11 @@ public static class SandboxDocker
         Environment.GetEnvironmentVariable("CL_SANDBOX_DOCKER_HOST") is { Length: > 0 } host
             ? host
             : OperatingSystem.IsWindows() ? "npipe://./pipe/docker_engine" : "unix:///var/run/docker.sock";
+
+    // CL_SANDBOX_RUNTIME runs the sandbox containers on another OCI runtime, e.g. runsc for gVisor;
+    // unset means Docker's default runtime
+    public static string? Runtime =>
+        Environment.GetEnvironmentVariable("CL_SANDBOX_RUNTIME") is { Length: > 0 } runtime ? runtime : null;
 
     // Asks the local Docker CLI, which works the same on every host and needs no client configuration
     public static bool ImageExists(string image) => Images.GetOrAdd(image, static name =>
