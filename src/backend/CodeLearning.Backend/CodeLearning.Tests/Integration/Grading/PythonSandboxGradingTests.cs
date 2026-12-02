@@ -90,8 +90,11 @@ public class PythonSandboxGradingTests(DatabaseFixture fixture) : IClassFixture<
             """,
             ("", "1", true));
 
-        submission.Status.Should().Be(SubmissionStatus.MemoryLimitExceeded);
-        submission.TestResults.Single().Status.Should().Be(TestResultStatus.MemoryLimitExceeded);
+        var test = submission.TestResults.Single();
+        var details = $"{Describe(submission)} | peak {test.MemoryUsedKB} KB, time {test.ExecutionTimeMs} ms, "
+            + $"runtime {SandboxDocker.Runtime ?? "default"}";
+        submission.Status.Should().Be(SubmissionStatus.MemoryLimitExceeded, details);
+        test.Status.Should().Be(TestResultStatus.MemoryLimitExceeded, details);
     }
 
     [SandboxFact(PythonImage)]
@@ -121,6 +124,7 @@ public class PythonSandboxGradingTests(DatabaseFixture fixture) : IClassFixture<
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ExecutionSettings:DockerHost"] = SandboxDocker.Host,
+                ["ExecutionSettings:ContainerRuntime"] = SandboxDocker.Runtime,
                 ["ExecutionSettings:WorkspaceBasePath"] = workspace,
                 ["ExecutionSettings:MaxContainerRuntimeSeconds"] = "120",
                 ["ExecutionSettings:MaxConcurrentExecutions"] = "1",

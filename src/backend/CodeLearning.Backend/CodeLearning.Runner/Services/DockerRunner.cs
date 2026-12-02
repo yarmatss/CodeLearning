@@ -158,6 +158,22 @@ public class DockerRunner : IDockerRunner
             var logs = await GetContainerLogsAsync(containerId, cancellationToken);
             var result = ParseExecutionOutput(logs.Stdout, nonce, context.TestCases.Count);
 
+            if (result is null && await WasOomKilledAsync(containerId))
+            {
+                // Under gVisor every process of the sandbox lives in the Sentry, so the host OOM killer ends the whole
+                // container, agent included, instead of only the submission: no result is left, but it is a memory verdict
+                _logger.LogInformation(
+                    "Container {ContainerId} for submission {SubmissionId} was killed by the OOM killer",
+                    containerId,
+                    context.Submission.Id);
+
+                return new ExecutionResult
+                {
+                    Status = SubmissionStatus.MemoryLimitExceeded,
+                    TotalTests = context.TestCases.Count
+                };
+            }
+
             if (result is null)
             {
                 _logger.LogError(
@@ -427,6 +443,21 @@ public class DockerRunner : IDockerRunner
         }
         catch (DockerImageNotFoundException)
         {
+            return false;
+        }
+    }
+
+    private async Task<bool> WasOomKilledAsync(string containerId)
+    {
+        try
+        {
+            var inspect = await _client.Containers.InspectContainerAsync(containerId, CancellationToken.None);
+            return inspect.State?.OOMKilled == true;
+        }
+        catch (DockerApiException ex)
+        {
+            // Without the state the run stays an internal failure, which is retried
+            _logger.LogWarning(ex, "Failed to inspect container {ContainerId}", containerId);
             return false;
         }
     }
